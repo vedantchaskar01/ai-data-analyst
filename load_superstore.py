@@ -3,6 +3,7 @@ import pandas as pd
 import psycopg2
 from psycopg2.extras import execute_values
 from dotenv import load_dotenv
+from database import get_db_connection
 
 load_dotenv()
 
@@ -19,13 +20,9 @@ def ingest_superstore():
     df["ship_date"] = pd.to_datetime(df["ship_date"]).dt.date
     df["postal_code"] = df["postal_code"].fillna(0).astype(int).astype(str)
 
-    conn = psycopg2.connect(
-        host=os.getenv("DB_HOST", "localhost"),
-        port=os.getenv("DB_PORT", "5432"),
-        dbname=os.getenv("DB_NAME"),
-        user=os.getenv("DB_USER"),
-        password=os.getenv("DB_PASSWORD")
-    )
+    conn = get_db_connection()
+    if not conn:
+        raise ConnectionError("Failed to connect to database. Check DATABASE_URL or DB_* environment variables.")
     cur = conn.cursor()
 
     cur.execute("DROP TABLE IF EXISTS sales CASCADE;")

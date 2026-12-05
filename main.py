@@ -8,7 +8,7 @@ from pydantic import BaseModel
 import uvicorn
 import io
 
-from database import extract_schema, execute_safe_query, import_dataframe_to_db
+from database import extract_schema, execute_safe_query, import_dataframe_to_db, get_last_db_error
 from llm import ask_database
 
 app = FastAPI(title="AI-Powered Natural-Language Data Analyst API")
@@ -59,7 +59,8 @@ def get_db_info():
         "db_host": db_host,
         "db_port": db_port,
         "db_info": db_info,
-        "schema": schema
+        "schema": schema,
+        "db_error": get_last_db_error()
     }
 
 @app.post("/api/import")
@@ -89,7 +90,10 @@ def run_query(req: QueryRequest):
         query_res["data"] = convert_decimals(query_res.get("data", []))
         return query_res
     else:
-        raise HTTPException(status_code=500, detail="Query execution failed. Check backend connectivity or schema.")
+        db_error = get_last_db_error()
+        if db_error:
+            raise HTTPException(status_code=500, detail=f"Database connection failed: {db_error}")
+        raise HTTPException(status_code=500, detail="No tables found in database schema. Please upload a CSV or load data first.")
 
 if __name__ == "__main__":
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)

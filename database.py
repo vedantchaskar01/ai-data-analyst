@@ -7,11 +7,20 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+_LAST_DB_ERROR = None
+
+def get_last_db_error():
+    return _LAST_DB_ERROR
+
 def get_db_connection():
+    global _LAST_DB_ERROR
     try:
         db_url = os.getenv("DATABASE_URL")
         if db_url:
-            conn = psycopg2.connect(db_url)
+            if "sslmode=" not in db_url and "localhost" not in db_url and "127.0.0.1" not in db_url:
+                conn = psycopg2.connect(db_url, sslmode="require")
+            else:
+                conn = psycopg2.connect(db_url)
         else:
             conn = psycopg2.connect(
                 host=os.getenv("DB_HOST", "localhost"),
@@ -20,15 +29,17 @@ def get_db_connection():
                 user=os.getenv("DB_USER"),
                 password=os.getenv("DB_PASSWORD")
             )
+        _LAST_DB_ERROR = None
         return conn
     except Exception as e:
+        _LAST_DB_ERROR = str(e)
         print(f"db conn error: {e}")
         return None
 
 _SCHEMA_CACHE = None
 
 def extract_schema(force_refresh: bool = False):
-    global _SCHEMA_CACHE
+    global _SCHEMA_CACHE, _LAST_DB_ERROR
     if _SCHEMA_CACHE is not None and not force_refresh:
         return _SCHEMA_CACHE
 
@@ -61,9 +72,11 @@ def extract_schema(force_refresh: bool = False):
                     schema_info[table]["sample_rows"] = [dict(row) for row in sample_data]
                 except Exception as table_err:
                     print(f"sample rows error for {table}: {table_err}")
-            _SCHEMA_CACHE = schema_info
+            if schema_info:
+                _SCHEMA_CACHE = schema_info
             return schema_info
     except Exception as e:
+        _LAST_DB_ERROR = str(e)
         print(f"schema extraction error: {e}")
         return None
     finally:
