@@ -1,25 +1,25 @@
-import os
 import json
 import re
 import time
-from dotenv import load_dotenv
 from google import genai
 from google.genai import types
-from database import extract_schema, execute_safe_query
 
-load_dotenv()
+from app.config import GEMINI_API_KEY, GEMINI_MODEL
+from app.db import execute_safe_query, extract_schema
 
-MODEL_NAME = "gemini-3.1-flash-lite"
 _client = None
 
+
 def get_client():
+    """Return a cached Gemini API client."""
     global _client
     if _client is None:
-        api_key = os.getenv("GEMINI_API_KEY")
-        _client = genai.Client(api_key=api_key)
+        _client = genai.Client(api_key=GEMINI_API_KEY)
     return _client
 
+
 def generate_sql(question: str, schema: dict) -> str:
+    """Translate a natural-language question into a PostgreSQL SELECT query."""
     client = get_client()
     prompt = f"""You are an expert PostgreSQL database analyst.
 Generate a valid, highly efficient PostgreSQL query to answer the user's question.
@@ -38,22 +38,24 @@ User Question:
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True)
     )
     response = client.models.generate_content(
-        model=MODEL_NAME,
+        model=GEMINI_MODEL,
         contents=prompt,
-        config=config
+        config=config,
     )
     sql = response.text.strip()
     sql = re.sub(r"^```(?:sql)?", "", sql, flags=re.IGNORECASE).strip()
     sql = re.sub(r"```$", "", sql).strip()
     return sql
 
-def heuristic_chart_analysis(question: str, data: list) -> dict:
+
+def heuristic_chart_analysis(data: list) -> dict:
+    """Fallback chart type and axis inference when LLM insight generation fails."""
     if not data:
         return {"insight": "No data found for this question.", "chart_type": "None", "title": ""}
-    
+
     first_row = data[0]
     keys = list(first_row.keys())
-    
+
     if len(data) == 1 and len(keys) == 1:
         val = first_row[keys[0]]
         return {
@@ -61,9 +63,9 @@ def heuristic_chart_analysis(question: str, data: list) -> dict:
             "chart_type": "Metric",
             "x_col": keys[0],
             "y_col": keys[0],
-            "title": keys[0].replace("_", " ").title()
+            "title": keys[0].replace("_", " ").title(),
         }
-    
+
     numeric_cols = []
     string_cols = []
     for k in keys:
@@ -73,29 +75,39 @@ def heuristic_chart_analysis(question: str, data: list) -> dict:
             numeric_cols.append(k)
         except (ValueError, TypeError):
             string_cols.append(k)
-            
+
     if string_cols and numeric_cols:
         x = string_cols[0]
         y = numeric_cols[0]
-        chart_type = "Line" if any(w in x.lower() for w in ["date", "time", "month", "year", "day"]) else "Bar"
+        chart_type = (
+            "Line"
+            if any(w in x.lower() for w in ["date", "time", "month", "year", "day"])
+            else "Bar"
+        )
         return {
             "insight": f"Breakdown of {y.replace('_', ' ')} by {x.replace('_', ' ')}.",
             "chart_type": chart_type,
             "x_col": x,
             "y_col": y,
-            "title": f"{y.replace('_', ' ').title()} by {x.replace('_', ' ').title()}"
+            "title": f"{y.replace('_', ' ').title()} by {x.replace('_', ' ').title()}",
         }
-        
+
     return {
         "insight": "Displaying query results.",
         "chart_type": "None",
-        "title": ""
+        "title": "",
     }
 
+
 def generate_insights(question: str, data: list) -> dict:
+    """Generate a concise business insight and visualization config for query results."""
     if not data:
-        return {"insight": "No matching records found in the database.", "chart_type": "None", "title": ""}
-    
+        return {
+            "insight": "No matching records found in the database.",
+            "chart_type": "None",
+            "title": "",
+        }
+
     sample_data = data[:15]
     client = get_client()
     prompt = f"""You are a business intelligence analyst.
@@ -121,19 +133,21 @@ Data Sample: {sample_data}
     )
     try:
         response = client.models.generate_content(
-            model=MODEL_NAME,
+            model=GEMINI_MODEL,
             contents=prompt,
-            config=config
+            config=config,
         )
         raw_text = response.text.strip()
         match = re.search(r"\{.*\}", raw_text, re.DOTALL)
         if match:
             return json.loads(match.group(0))
-        return heuristic_chart_analysis(question, data)
+        return heuristic_chart_analysis(data)
     except Exception:
-        return heuristic_chart_analysis(question, data)
+        return heuristic_chart_analysis(data)
+
 
 def ask_database(question: str):
+    """Run the full NL-to-SQL pipeline: schema -> SQL -> execute -> insight."""
     start_time = time.time()
     schema = extract_schema()
     if not schema:
@@ -151,13 +165,20 @@ def ask_database(question: str):
             break
         except Exception as e:
             if attempt < max_retries - 1:
-                current_prompt = f"Previous SQL: {sql}\nFailed with error: {e}\nFix the query. User question: {question}"
+                current_prompt = (
+                    f"Previous SQL: {sql}\n"
+                    f"Failed with error: {e}\n"
+                    f"Fix the query. User question: {question}"
+                )
             else:
                 return {
                     "sql": sql,
                     "data": [],
-                    "analysis": {"insight": f"Query execution failed: {e}", "chart_type": "None"},
-                    "time_taken": round(time.time() - start_time, 2)
+                    "analysis": {
+                        "insight": f"Query execution failed: {e}",
+                        "chart_type": "None",
+                    },
+                    "time_taken": round(time.time() - start_time, 2),
                 }
 
     if results is None:
@@ -166,12 +187,11 @@ def ask_database(question: str):
     try:
         analysis = generate_insights(question, results)
     except Exception:
-        analysis = heuristic_chart_analysis(question, results)
+        analysis = heuristic_chart_analysis(results)
 
-    time_taken = round(time.time() - start_time, 2)
     return {
         "sql": sql,
         "data": results,
         "analysis": analysis,
-        "time_taken": time_taken
+        "time_taken": round(time.time() - start_time, 2),
     }

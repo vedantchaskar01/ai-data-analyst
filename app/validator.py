@@ -1,7 +1,9 @@
 import sqlglot
 from sqlglot import exp
 
+
 def sanitize_query(sql_query: str) -> str:
+    """Validate that a SQL query is a single SELECT statement and enforce a LIMIT."""
     try:
         parsed = sqlglot.parse_one(sql_query, read="postgres")
         if not isinstance(parsed, exp.Select):

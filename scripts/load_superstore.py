@@ -1,15 +1,19 @@
 import os
+import sys
+from pathlib import Path
 import pandas as pd
-import psycopg2
 from psycopg2.extras import execute_values
-from dotenv import load_dotenv
-from database import get_db_connection
 
-load_dotenv()
+ROOT_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT_DIR))
+
+from app.db import get_db_connection
+
 
 def ingest_superstore():
-    csv_path = "Sample - Superstore.csv"
-    if not os.path.exists(csv_path):
+    """Load Sample - Superstore.csv into the superstore_sales PostgreSQL table."""
+    csv_path = ROOT_DIR / "data" / "Sample - Superstore.csv"
+    if not csv_path.exists():
         print(f"File {csv_path} not found.")
         return
 
@@ -22,7 +26,9 @@ def ingest_superstore():
 
     conn = get_db_connection()
     if not conn:
-        raise ConnectionError("Failed to connect to database. Check DATABASE_URL or DB_* environment variables.")
+        raise ConnectionError(
+            "Failed to connect to database. Check DATABASE_URL or DB_* environment variables."
+        )
     cur = conn.cursor()
 
     cur.execute("DROP TABLE IF EXISTS sales CASCADE;")
@@ -74,6 +80,7 @@ def ingest_superstore():
     print(f"Loaded {count} rows into superstore_sales.")
     cur.close()
     conn.close()
+
 
 if __name__ == "__main__":
     ingest_superstore()
