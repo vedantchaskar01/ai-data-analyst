@@ -195,3 +195,4 @@ def ask_database(question: str):
         "analysis": analysis,
         "time_taken": round(time.time() - start_time, 2),
     }
+    
